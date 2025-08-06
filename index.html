@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ISBN Finder</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #111827;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 font-sans p-4 md:p-8">
+
+    <div id="app" class="max-w-4xl mx-auto">
+        <div class="bg-gray-800 p-6 rounded-lg shadow-lg">
+            <h1 class="text-3xl font-bold text-white mb-2">ISBN Finder</h1>
+            <p class="text-gray-400 mb-6">A helper tool for the Book Tracker app. Paste your book list below to find the ISBNs.</p>
+
+            <div>
+                <label for="book-list" class="block text-sm font-bold text-gray-400 mb-2">Book List (one per line, format: Title by Author)</label>
+                <textarea id="book-list" rows="10" class="w-full p-3 bg-gray-700 text-gray-200 rounded-md focus:outline-none focus:ring-2 focus:ring-indigo-500" placeholder="e.g.&#10;Dune by Frank Herbert&#10;Project Hail Mary by Andy Weir"></textarea>
+            </div>
+
+            <button id="find-button" class="mt-4 w-full py-3 font-bold text-white bg-indigo-600 rounded-md hover:bg-indigo-700 transition duration-300 disabled:bg-gray-500">
+                Find ISBNs
+            </button>
+
+            <div id="results-container" class="mt-6 hidden">
+                <h2 class="text-xl font-bold text-white mb-2">Results</h2>
+                <p id="progress-text" class="text-sm text-indigo-400 mb-2"></p>
+                <div class="bg-gray-700 p-4 rounded-md">
+                    <div class="flex justify-between items-center mb-2">
+                        <label for="isbn-results" class="block text-sm font-bold text-gray-400">Found ISBNs (comma-separated)</label>
+                        <button id="copy-button" class="px-3 py-1 text-xs font-medium bg-gray-600 rounded-md hover:bg-indigo-600">Copy</button>
+                    </div>
+                    <textarea id="isbn-results" rows="5" class="w-full p-3 bg-gray-900 text-gray-200 rounded-md" readonly></textarea>
+                </div>
+                 <div id="not-found-container" class="mt-4 hidden">
+                    <h3 class="text-lg font-bold text-red-400 mb-2">Could Not Find:</h3>
+                    <ul id="not-found-list" class="list-disc list-inside text-gray-400 text-sm"></ul>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const bookListInput = document.getElementById('book-list');
+        const findButton = document.getElementById('find-button');
+        const resultsContainer = document.getElementById('results-container');
+        const progressText = document.getElementById('progress-text');
+        const isbnResultsOutput = document.getElementById('isbn-results');
+        const copyButton = document.getElementById('copy-button');
+        const notFoundContainer = document.getElementById('not-found-container');
+        const notFoundList = document.getElementById('not-found-list');
+
+        const GOOGLE_BOOKS_API_KEY = 'AIzaSyDEzTQ4nm3Hw8iPnW8ZRKYsCcYCG_oJwb4'; // Same key as the main app
+
+        findButton.addEventListener('click', async () => {
+            const list = bookListInput.value.trim();
+            if (!list) return;
+
+            const books = list.split('\n').filter(line => line.trim() !== '');
+            if (books.length === 0) return;
+
+            findButton.disabled = true;
+            findButton.textContent = 'Searching...';
+            resultsContainer.classList.remove('hidden');
+            notFoundContainer.classList.add('hidden');
+            isbnResultsOutput.value = '';
+            notFoundList.innerHTML = '';
+            progressText.textContent = `Searching for ${books.length} books...`;
+
+            const foundIsbns = [];
+            const notFoundBooks = [];
+
+            for (let i = 0; i < books.length; i++) {
+                const book = books[i];
+                progressText.textContent = `Searching for "${book}" (${i + 1} of ${books.length})`;
+                
+                const parts = book.split(' by ');
+                if (parts.length < 2) {
+                    notFoundBooks.push(book);
+                    continue;
+                }
+                const title = parts[0].trim();
+                const author = parts.slice(1).join(' by ').trim();
+
+                try {
+                    const query = `intitle:"${encodeURIComponent(title)}"+inauthor:"${encodeURIComponent(author)}"`;
+                    const url = `https://www.googleapis.com/books/v1/volumes?q=${query}&maxResults=1&key=${GOOGLE_BOOKS_API_KEY}`;
+                    
+                    const response = await fetch(url);
+                    const data = await response.json();
+
+                    if (data.totalItems > 0) {
+                        const identifiers = data.items[0].volumeInfo.industryIdentifiers;
+                        const isbn13 = identifiers?.find(id => id.type === 'ISBN_13')?.identifier;
+                        const isbn10 = identifiers?.find(id => id.type === 'ISBN_10')?.identifier;
+                        if (isbn13 || isbn10) {
+                            foundIsbns.push(isbn13 || isbn10);
+                        } else {
+                            notFoundBooks.push(book);
+                        }
+                    } else {
+                        notFoundBooks.push(book);
+                    }
+                } catch (error) {
+                    console.error(`Failed to fetch ${book}:`, error);
+                    notFoundBooks.push(book);
+                }
+                // A small delay to avoid hitting API rate limits too quickly
+                await new Promise(resolve => setTimeout(resolve, 200));
+            }
+
+            isbnResultsOutput.value = foundIsbns.join(', ');
+            
+            if (notFoundBooks.length > 0) {
+                notFoundContainer.classList.remove('hidden');
+                notFoundBooks.forEach(book => {
+                    const li = document.createElement('li');
+                    li.textContent = book;
+                    notFoundList.appendChild(li);
+                });
+            }
+
+            progressText.textContent = `Found ${foundIsbns.length} of ${books.length} books.`;
+            findButton.disabled = false;
+            findButton.textContent = 'Find ISBNs';
+        });
+
+        copyButton.addEventListener('click', () => {
+            isbnResultsOutput.select();
+            document.execCommand('copy');
+            copyButton.textContent = 'Copied!';
+            setTimeout(() => {
+                copyButton.textContent = 'Copy';
+            }, 2000);
+        });
+
+    </script>
+</body>
+</html>
